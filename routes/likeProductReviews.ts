@@ -13,6 +13,33 @@ import * as db from '../data/mongodb'
 
 const sleep = async (ms: number) => await new Promise(resolve => setTimeout(resolve, ms))
 
+class LockManager {
+  private readonly locks = new Map<string, Promise<any>>()
+
+  async acquire (key: string): Promise<() => void> {
+    let resolveLock: () => void = () => {}
+    const newLock = new Promise<void>((resolve) => {
+      resolveLock = resolve
+    })
+
+    const currentLock = this.locks.get(key)
+    this.locks.set(key, newLock)
+
+    if (currentLock) {
+      await currentLock
+    }
+
+    return () => {
+      resolveLock()
+      if (this.locks.get(key) === newLock) {
+        this.locks.delete(key)
+      }
+    }
+  }
+}
+
+const lockManager = new LockManager()
+
 export function likeProductReviews () {
   return async (req: Request, res: Response, next: NextFunction) => {
     const id = req.body.id
@@ -20,6 +47,8 @@ export function likeProductReviews () {
     if (!user) {
       return res.status(401).json({ error: 'Unauthorized' })
     }
+
+    const release = await lockManager.acquire(id)
 
     try {
       const review = await db.reviewsCollection.findOne({ _id: id })
@@ -57,6 +86,8 @@ export function likeProductReviews () {
       }
     } catch (err) {
       res.status(400).json({ error: 'Wrong Params' })
+    } finally {
+      release()
     }
   }
 }
