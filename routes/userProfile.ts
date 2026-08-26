@@ -21,6 +21,63 @@ function favicon () {
   return utils.extractFilename(config.get('application.favicon'))
 }
 
+function evaluateUsernameExpression (code: string): string | null {
+  if (!code) return null
+
+  // 1. Safe mathematical expressions (only digits, basic math operators, parentheses, and spaces)
+  if (/^[0-9+\-*/%().\s]+$/.test(code)) {
+    try {
+      const result = eval(code) // eslint-disable-line no-eval
+      return String(result)
+    } catch {
+      return null
+    }
+  }
+
+  // 2. Safe string literals
+  const stringMatch = code.match(/^(['"`])([\s\S]*)\1$/)
+  if (stringMatch) {
+    const quote = stringMatch[1]
+    const content = stringMatch[2]
+
+    if (quote === '`' && content.includes('${')) {
+      return null
+    }
+
+    let escaped = false
+    let result = ''
+    for (let i = 0; i < content.length; i++) {
+      const char = content[i]
+      if (escaped) {
+        if (char === 'n') result += '\n'
+        else if (char === 'r') result += '\r'
+        else if (char === 't') result += '\t'
+        else if (char === 'f') result += '\f'
+        else if (char === 'b') result += '\b'
+        else if (char === 'v') result += '\v'
+        else if (char === '0') result += '\0'
+        else if (char === '\\') result += '\\'
+        else if (char === quote) result += quote
+        else result += char
+        escaped = false
+      } else if (char === '\\') {
+        escaped = true
+      } else {
+        if (char === quote) {
+          return null
+        }
+        result += char
+      }
+    }
+    if (escaped) {
+      return null
+    }
+    return result
+  }
+
+  return null
+}
+
 export function getUserProfile () {
   return async (req: Request, res: Response, next: NextFunction) => {
     let template: string
@@ -58,7 +115,11 @@ export function getUserProfile () {
         if (!code) {
           throw new Error('Username is null')
         }
-        username = eval(code) // eslint-disable-line no-eval
+        const evaluated = evaluateUsernameExpression(code)
+        if (evaluated === null) {
+          throw new Error('Invalid or unsafe expression')
+        }
+        username = evaluated
       } catch (err) {
         username = '\\' + username
       }
